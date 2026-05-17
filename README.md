@@ -63,12 +63,23 @@ Client variable:
 Recommended Render deployment:
 
 1. Push this repo to GitHub.
-2. Create a Render Blueprint from `render.yaml`.
+2. Create a Render Blueprint from `render.yaml`: https://dashboard.render.com/blueprint/new?repo=https://github.com/kenrodgers-bit/pharmanexus
 3. Add production secrets from `.env.example`.
 4. Build command: `npm ci && npm run build`.
 5. Start command: `npm start`.
 
 The Express server serves the built PWA from `dist` and exposes `/api/*`.
+
+Required Render secret:
+
+- `MONGODB_URI`
+
+Render generates:
+
+- `JWT_SECRET`
+- `JWT_REFRESH_SECRET`
+
+After Render deploys, open the live URL on Android Chrome. Tap the browser menu, then tap **Install app**. PharmaNexus installs with standalone display mode, maskable icons, service worker caching, and offline-first local sales storage.
 
 ## API modules
 
