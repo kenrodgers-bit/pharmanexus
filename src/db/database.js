@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 
-export const db = new Dexie('ChemistPOS');
+export const db = new Dexie('PharmaNexusPOS');
 
 db.version(1).stores({
   users: '++id, username, role, email, active, createdAt',
@@ -11,7 +11,6 @@ db.version(1).stores({
   auditLogs: '++id, userId, userName, action, details, timestamp',
   sessions: '++id, userId, token, createdAt, expiresAt',
   settings: 'key, value',
-  whatsappReports: '++id, sentAt, status, reportData',
   receipts: '++id, saleId, data, timestamp',
 });
 
@@ -24,7 +23,6 @@ db.version(2).stores({
   auditLogs: '++id, userId, userName, action, details, timestamp, synced',
   sessions: '++id, userId, token, createdAt, expiresAt',
   settings: 'key, value',
-  whatsappReports: '++id, sentAt, status, to, reportDate, reportData',
   receipts: '++id, saleId, data, timestamp',
   syncQueue: '++id, entity, entityId, action, createdAt, attempts, status',
 });
@@ -35,15 +33,9 @@ const DEFAULT_SETTINGS = [
   { key: 'chemist_phone', value: '' },
   { key: 'chemist_email', value: '' },
   { key: 'currency', value: 'KSh' },
-  { key: 'whatsapp_enabled', value: false },
-  { key: 'whatsapp_number', value: '' },
-  { key: 'whatsapp_verified', value: false },
-  { key: 'whatsapp_provider', value: 'manual' },
   { key: 'low_stock_threshold', value: 10 },
   { key: 'dark_mode', value: true },
   { key: 'receipt_footer', value: 'Thank you for shopping with us.' },
-  { key: 'last_report_sent', value: null },
-  { key: 'report_schedule', value: '19:00' },
   { key: 'timezone', value: 'Africa/Nairobi' },
   { key: 'api_base_url', value: import.meta.env.VITE_API_BASE_URL || '' },
 ];

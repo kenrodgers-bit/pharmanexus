@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
-import { db } from '../db/database';
+import { checkSetupStatus } from '../api/auth.js';
+import { db } from '../db/database.js';
 import { Eye, EyeOff, Pill, Shield, Store, UserPlus, Zap } from 'lucide-react';
 
 const initialLogin = { username: '', password: '' };
@@ -18,6 +20,7 @@ const initialSetup = {
 export default function LoginPage() {
   const { login, createOwnerAccount } = useAuth();
   const { notify } = useApp();
+  const navigate = useNavigate();
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState(initialLogin);
   const [setupForm, setSetupForm] = useState(initialSetup);
@@ -40,9 +43,15 @@ export default function LoginPage() {
 
   useEffect(() => {
     const checkSetup = async () => {
-      const userCount = await db.users.count();
-      setMode(userCount === 0 ? 'setup' : 'login');
-      setCheckingSetup(false);
+      try {
+        const status = await checkSetupStatus();
+        setMode(status.setupComplete ? 'login' : 'setup');
+      } catch {
+        const localUsers = await db.users.count();
+        setMode(localUsers > 0 ? 'login' : 'setup');
+      } finally {
+        setCheckingSetup(false);
+      }
     };
     checkSetup();
   }, []);
@@ -58,6 +67,7 @@ export default function LoginPage() {
     try {
       await login(form.username, form.password);
       notify('Welcome back.', 'success');
+      navigate('/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -79,7 +89,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await createOwnerAccount(setupForm);
-      notify('Owner account created. KemistPOS is ready.', 'success');
+      notify('Owner account created. PharmaNexus is ready.', 'success');
+      navigate('/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -121,7 +132,7 @@ export default function LoginPage() {
           <div className="brand-mark">
             <Pill size={32} color="#001411" />
           </div>
-          <h1>KemistPOS</h1>
+          <h1>PharmaNexus</h1>
           <p>Pharmacy and chemist management for Kenya</p>
         </div>
 

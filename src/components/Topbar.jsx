@@ -3,7 +3,7 @@ import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { Menu, Sun, Moon, Bell } from 'lucide-react';
 
-export default function Topbar({ currentPage, alertCount, setCurrentPage }) {
+export default function Topbar({ currentPage, alertCount, navigate }) {
   const { darkMode, toggleDarkMode, setSidebarOpen } = useApp();
   const { user } = useAuth();
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -26,7 +26,6 @@ export default function Topbar({ currentPage, alertCount, setCurrentPage }) {
     reports: 'Sales Reports',
     audit: 'Audit Logs',
     alerts: 'Alerts & Notifications',
-    whatsapp: 'WhatsApp Reports',
     settings: 'Settings',
     profile: 'My Profile',
     'my-sales': 'My Sales History',
@@ -55,7 +54,7 @@ export default function Topbar({ currentPage, alertCount, setCurrentPage }) {
 
         <div>
           <h1 style={{ margin: 0, fontSize: '18px', fontWeight: '800', color: 'var(--text-primary)' }}>
-            {titles[currentPage] || 'KemistPOS'}
+            {titles[currentPage] || 'PharmaNexus'}
           </h1>
           <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>
             {new Date().toLocaleDateString('en-KE', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
@@ -78,7 +77,7 @@ export default function Topbar({ currentPage, alertCount, setCurrentPage }) {
 
         {user?.role === 'admin' && (
           <button
-            onClick={() => setCurrentPage('alerts')}
+            onClick={() => navigate('alerts')}
             style={{
               background: 'var(--bg-card)', border: '1px solid var(--border)',
               borderRadius: '10px', padding: '8px', cursor: 'pointer',

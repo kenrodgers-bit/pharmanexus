@@ -268,7 +268,7 @@ export default function SettingsPage() {
             <h3 style={{ margin: '0 0 16px', fontSize: '16px', fontWeight: '700' }}>System Information</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {[
-                { label: 'Version', value: 'KemistPOS v2.0.0' },
+                { label: 'Version', value: 'PharmaNexus v2.0.0' },
                 { label: 'Build', value: '2026.05.16' },
                 { label: 'Database', value: 'IndexedDB (Local)' },
                 { label: 'Mode', value: 'PWA — Offline Ready' },

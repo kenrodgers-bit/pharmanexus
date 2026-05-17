@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { db } from '../db/database';
 import { formatKsh, formatDateTime } from '../utils/helpers';
+import { useApp } from '../context/AppContext';
 import { format, subDays, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, Legend
 } from 'recharts';
-import { Download } from 'lucide-react';
+import { Download, FileText, Printer } from 'lucide-react';
+import { downloadReportExport, getDailyReport, getSummaryReport } from '../api/reports.js';
+import { getSales } from '../api/sales.js';
 
 export default function ReportsPage() {
+  const { notify } = useApp();
   const [period, setPeriod] = useState('today');
   const [summary, setSummary] = useState(null);
   const [cashierBreakdown, setCashierBreakdown] = useState([]);
@@ -31,75 +34,99 @@ export default function ReportsPage() {
 
   const loadReport = useCallback(async () => {
     setLoading(true);
-    const [start, end] = getPeriodRange();
-    const sales = await db.sales.where('timestamp').between(start.toISOString(), end.toISOString()).toArray();
-    setAllSales(sales);
+    try {
+      const [start, end] = getPeriodRange();
+      const sales = await getSales({ from: start.toISOString(), to: end.toISOString() });
+      setAllSales(sales);
 
-    const totalRevenue = sales.reduce((s, x) => s + x.totalAmount, 0);
-    const totalProfit = sales.reduce((s, x) => s + (x.profit || 0), 0);
-    const avgSale = sales.length ? totalRevenue / sales.length : 0;
-    const cashSales = sales.filter(s => s.paymentMethod === 'cash').reduce((s, x) => s + x.totalAmount, 0);
-    const mpesaSales = sales.filter(s => s.paymentMethod === 'mpesa').reduce((s, x) => s + x.totalAmount, 0);
+      const totalRevenue = sales.reduce((s, x) => s + Number(x.totalAmount || 0), 0);
+      const totalProfit = sales.reduce((s, x) => s + Number(x.profit || 0), 0);
+      const avgSale = sales.length ? totalRevenue / sales.length : 0;
+      const cashSales = sales.filter((s) => s.paymentMethod === 'cash').reduce((s, x) => s + Number(x.totalAmount || 0), 0);
+      const mpesaSales = sales.filter((s) => s.paymentMethod === 'mpesa').reduce((s, x) => s + Number(x.totalAmount || 0), 0);
+      const metrics = {
+        totalRevenue,
+        totalProfit,
+        totalTransactions: sales.length,
+        avgSale,
+        cashSales,
+        mpesaSales,
+        margin: totalRevenue ? ((totalProfit / totalRevenue) * 100).toFixed(1) : 0,
+      };
 
-    setSummary({ totalRevenue, totalProfit, totalTransactions: sales.length, avgSale, cashSales, mpesaSales, margin: totalRevenue ? ((totalProfit / totalRevenue) * 100).toFixed(1) : 0 });
+      const report = period === 'today' || period === 'yesterday'
+        ? await getDailyReport(format(start, 'yyyy-MM-dd'))
+        : await getSummaryReport(period === 'week' ? '7d' : period === 'month' ? '1m' : '30d');
 
-    // Cashier breakdown
-    const cbMap = {};
-    sales.forEach(s => {
-      if (!cbMap[s.cashierName]) cbMap[s.cashierName] = { name: s.cashierName, total: 0, profit: 0, count: 0 };
-      cbMap[s.cashierName].total += s.totalAmount;
-      cbMap[s.cashierName].profit += s.profit || 0;
-      cbMap[s.cashierName].count++;
-    });
-    setCashierBreakdown(Object.values(cbMap).sort((a, b) => b.total - a.total));
+      setSummary({ ...metrics, ...report });
+      setCashierBreakdown(report.cashierBreakdown || report.cashierPerformance || []);
+      setTopProducts(report.topProducts || report.bestSelling || []);
 
-    // Top products
-    const saleIds = sales.map(s => s.id);
-    const items = saleIds.length ? await db.saleItems.where('saleId').anyOf(saleIds).toArray() : [];
-    const prodMap = {};
-    items.forEach(item => {
-      if (!prodMap[item.productName]) prodMap[item.productName] = { name: item.productName, qty: 0, revenue: 0, count: 0 };
-      prodMap[item.productName].qty += item.quantity;
-      prodMap[item.productName].revenue += item.subtotal;
-      prodMap[item.productName].count++;
-    });
-    setTopProducts(Object.values(prodMap).sort((a, b) => b.revenue - a.revenue).slice(0, 10));
-
-    // Chart data
-    const days = period === 'today' || period === 'yesterday' ? 1 : period === 'week' ? 7 : 30;
-    const [rangeStart] = getPeriodRange();
-    const cd = [];
-    for (let i = 0; i < Math.min(days, 30); i++) {
-      const d = new Date(rangeStart);
-      d.setDate(d.getDate() + i);
-      const ds = startOfDay(d).toISOString();
-      const de = endOfDay(d).toISOString();
-      const daySales = sales.filter(s => s.timestamp >= ds && s.timestamp <= de);
-      cd.push({
-        label: format(d, days <= 7 ? 'EEE' : 'dd MMM'),
-        sales: daySales.reduce((s, x) => s + x.totalAmount, 0),
-        profit: daySales.reduce((s, x) => s + (x.profit || 0), 0),
-        count: daySales.length,
-      });
+      const days = period === 'today' || period === 'yesterday' ? 1 : period === 'week' ? 7 : 30;
+      const [rangeStart] = getPeriodRange();
+      const cd = [];
+      for (let i = 0; i < Math.min(days, 30); i++) {
+        const d = new Date(rangeStart);
+        d.setDate(d.getDate() + i);
+        const ds = startOfDay(d).toISOString();
+        const de = endOfDay(d).toISOString();
+        const daySales = sales.filter((sale) => {
+          const ts = new Date(sale.createdAt || sale.timestamp || sale.updatedAt).toISOString();
+          return ts >= ds && ts <= de;
+        });
+        cd.push({
+          label: format(d, days <= 7 ? 'EEE' : 'dd MMM'),
+          sales: daySales.reduce((s, x) => s + Number(x.totalAmount || 0), 0),
+          profit: daySales.reduce((s, x) => s + Number(x.profit || 0), 0),
+          count: daySales.length,
+        });
+      }
+      setChartData(cd);
+    } catch (error) {
+      console.error('Unable to load report data', error);
+      setAllSales([]);
+      setSummary(null);
+      setCashierBreakdown([]);
+      setTopProducts([]);
+      setChartData([]);
+    } finally {
+      setLoading(false);
     }
-    setChartData(cd);
-    setLoading(false);
   }, [getPeriodRange, period]);
 
   useEffect(() => { loadReport(); }, [loadReport]);
 
-  const exportCSV = () => {
-    const rows = [['Date', 'Cashier', 'Amount', 'Profit', 'Payment', 'Receipt']];
-    allSales.forEach(s => rows.push([
-      formatDateTime(s.timestamp), s.cashierName,
-      s.totalAmount, s.profit || 0, s.paymentMethod, s.receiptNumber || '-'
-    ]));
-    const csv = rows.map(r => r.join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
+  const downloadBlob = (blob, filename) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `sales-${period}-${format(new Date(), 'yyyy-MM-dd')}.csv`;
+    a.href = url;
+    a.download = filename;
     a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const getFilename = (response, fallback) => {
+    const disposition = response.headers?.['content-disposition'] || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return match?.[1] || fallback;
+  };
+
+  const exportReportFile = async (fileFormat) => {
+    try {
+      const [start, end] = getPeriodRange();
+      const response = await downloadReportExport({
+        format: fileFormat,
+        period,
+        from: start.toISOString(),
+        to: end.toISOString(),
+      });
+      const extension = fileFormat === 'docx' ? 'docx' : fileFormat;
+      const fallback = `pharmanexus-${period}-${format(new Date(), 'yyyy-MM-dd')}.${extension}`;
+      downloadBlob(response.data, getFilename(response, fallback));
+      notify(`${fileFormat.toUpperCase()} report downloaded`, 'success');
+    } catch (error) {
+      notify(error?.response?.data?.error || error.message || 'Report export failed', 'error');
+    }
   };
 
   const periods = [
@@ -117,7 +144,11 @@ export default function ReportsPage() {
           <h2 style={{ margin: 0, fontSize: '20px', fontWeight: '800' }}>Sales Reports</h2>
           <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '13px' }}>Detailed analytics and performance insights</p>
         </div>
-        <button className="btn-secondary" onClick={exportCSV}><Download size={15} /> Export CSV</button>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button className="btn-secondary" onClick={() => exportReportFile('csv')}><Download size={15} /> Export CSV</button>
+          <button className="btn-secondary" onClick={() => exportReportFile('docx')}><FileText size={15} /> Export DOCX</button>
+          <button className="btn-secondary" onClick={() => exportReportFile('pdf')}><Printer size={15} /> Export PDF</button>
+        </div>
       </div>
 
       {/* Period tabs */}

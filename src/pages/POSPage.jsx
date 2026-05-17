@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { db } from '../db/database';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
+import { db } from '../db/database.js';
+import { getProducts } from '../api/products.js';
+import { createSale } from '../api/sales.js';
 import { formatKsh, generateReceiptNumber, getCategoryColor } from '../utils/helpers';
 import { Search, Plus, Minus, Trash2, CreditCard, Smartphone, CheckCircle, X, ShoppingCart, Package } from 'lucide-react';
+
+const shouldUseLocalFallback = (error) =>
+  !navigator.onLine || !error?.response || error.response.status === 404 || error.response.status >= 500;
 
 export default function POSPage() {
   const { user } = useAuth();
@@ -25,8 +30,13 @@ export default function POSPage() {
   }, []);
 
   const loadProducts = async () => {
-    const all = await db.products.where('active').equals(true).toArray();
-    setProducts(all.filter(p => p.quantity > 0));
+    let all;
+    try {
+      all = await getProducts();
+    } catch {
+      all = await db.products.toArray();
+    }
+    setProducts(all.filter((p) => p.active && p.quantity > 0));
   };
 
   const categories = ['All', ...new Set(products.map(p => p.category))].filter(Boolean);
@@ -76,82 +86,111 @@ export default function POSPage() {
   const change = paymentMethod === 'cash' ? (parseFloat(amountPaid) || 0) - cartTotal : 0;
 
   const checkout = async () => {
-    if (cart.length === 0) { notify('Add items to cart first', 'warning'); return; }
-    if (paymentMethod === 'cash' && parseFloat(amountPaid) < cartTotal) {
-      notify('Amount paid is less than total', 'error'); return;
+    if (cart.length === 0) {
+      notify('Add items to cart first', 'warning');
+      return;
     }
+    if (paymentMethod === 'cash' && parseFloat(amountPaid) < cartTotal) {
+      notify('Amount paid is less than total', 'error');
+      return;
+    }
+
     setLoading(true);
     try {
       const receiptNo = generateReceiptNumber();
-      const timestamp = new Date().toISOString();
-      const saleId = await db.transaction('rw', db.sales, db.saleItems, db.products, db.stockMovements, db.auditLogs, async () => {
-        for (const item of cart) {
-          const product = await db.products.get(item.productId);
-          if (!product || !product.active || product.quantity < item.qty) {
-            throw new Error(`${item.name} no longer has enough stock.`);
-          }
-        }
+      const salePayload = {
+        receiptNumber: receiptNo,
+        items: cart.map((item) => ({
+          productId: item.productId,
+          productName: item.name,
+          unitPrice: item.price,
+          quantity: item.qty,
+          subtotal: item.price * item.qty,
+          unitType: item.unitType,
+          batchNumber: item.batchNumber || '',
+        })),
+        totalAmount: cartTotal,
+        profit: cartProfit,
+        paymentMethod,
+      };
 
-        const id = await db.sales.add({
-          cashierId: user.id,
-          cashierName: user.name,
-          totalAmount: cartTotal,
-          profit: cartProfit,
-          paymentMethod,
-          receiptNumber: receiptNo,
-          amountPaid: paymentMethod === 'cash' ? parseFloat(amountPaid) : cartTotal,
-          changeGiven: change > 0 ? change : 0,
-          timestamp,
-          synced: false,
-        });
-
-        for (const item of cart) {
-          await db.saleItems.add({
-            saleId: id,
-            productId: item.productId,
-            productName: item.name,
-            quantity: item.qty,
-            unitPrice: item.price,
-            subtotal: item.price * item.qty,
-          });
-
-          const product = await db.products.get(item.productId);
-          await db.products.update(item.productId, {
-            quantity: product.quantity - item.qty,
-            updatedAt: timestamp,
+      let sale;
+      try {
+        sale = await createSale(salePayload);
+      } catch (error) {
+        if (!shouldUseLocalFallback(error)) throw error;
+        const timestamp = new Date().toISOString();
+        const saleId = await db.transaction('rw', db.sales, db.saleItems, db.products, db.auditLogs, async () => {
+          const id = await db.sales.add({
+            receiptNumber: receiptNo,
+            cashierId: user.id,
+            cashierName: user.name,
+            paymentMethod,
+            totalAmount: cartTotal,
+            profit: cartProfit,
+            timestamp,
             synced: false,
+            clientId: crypto.randomUUID?.() || receiptNo,
+            status: 'completed',
           });
-          await db.stockMovements.add({
-            productId: item.productId,
-            type: 'sale',
-            quantity: -item.qty,
-            reason: `Receipt ${receiptNo}`,
+
+          await db.saleItems.bulkAdd(
+            cart.map((item) => ({
+              saleId: id,
+              productId: item.productId,
+              productName: item.name,
+              quantity: item.qty,
+              unitPrice: item.price,
+              subtotal: item.price * item.qty,
+            }))
+          );
+
+          await Promise.all(
+            cart.map(async (item) => {
+              const localProduct = await db.products.get(item.productId);
+              if (localProduct) {
+                await db.products.update(item.productId, {
+                  quantity: Math.max(0, Number(localProduct.quantity || 0) - item.qty),
+                  updatedAt: timestamp,
+                });
+              }
+            })
+          );
+
+          await db.auditLogs.add({
             userId: user.id,
+            userName: user.name,
+            action: 'SALE_CREATE_OFFLINE',
+            details: `Created offline sale ${receiptNo}`,
             timestamp,
             synced: false,
           });
-        }
-
-        await db.auditLogs.add({
-          userId: user.id,
-          userName: user.name,
-          action: 'SALE',
-          details: `Sale of ${formatKsh(cartTotal)} - Receipt ${receiptNo}`,
-          timestamp,
-          synced: false,
+          return id;
         });
 
-        return id;
-      });
+        sale = { id: saleId, receiptNumber: receiptNo, createdAt: timestamp, synced: false };
+        notify('Sale saved offline. It will sync when internet returns.', 'info');
+      }
 
-      setLastSale({ saleId, receiptNo, items: [...cart], total: cartTotal, profit: cartProfit, paymentMethod, amountPaid: parseFloat(amountPaid), change, cashierName: user.name, timestamp: new Date() });
+      setLastSale({
+        saleId: sale.id,
+        receiptNo: sale.receiptNumber,
+        items: cart,
+        total: cartTotal,
+        profit: cartProfit,
+        paymentMethod,
+        amountPaid: paymentMethod === 'cash' ? parseFloat(amountPaid) : cartTotal,
+        change,
+        cashierName: user.name,
+        timestamp: sale.createdAt || new Date(),
+      });
       setShowReceipt(true);
       setCart([]);
       setAmountPaid('');
-      loadProducts();
+      await loadProducts();
       notify(`Sale complete! ${formatKsh(cartTotal)}`, 'success');
     } catch (err) {
-      notify('Error processing sale: ' + err.message, 'error');
+      notify('Error processing sale: ' + (err?.response?.data?.error || err.message || 'Unknown error'), 'error');
     }
     setLoading(false);
   };

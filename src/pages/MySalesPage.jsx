@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { db } from '../db/database';
 import { useAuth } from '../context/AuthContext';
+import { db } from '../db/database.js';
 import { formatKsh, formatDateTime } from '../utils/helpers';
 import { ShoppingCart } from 'lucide-react';
 import { startOfDay, endOfDay, subDays } from 'date-fns';
+import { getSales, getSaleById } from '../api/sales.js';
 
 export default function MySalesPage() {
   const { user } = useAuth();
@@ -25,27 +26,47 @@ export default function MySalesPage() {
 
   const loadSales = useCallback(async () => {
     setLoading(true);
-    const [start, end] = getPeriodRange();
-    const mySales = await db.sales
-      .where('cashierId').equals(user.id)
-      .and(s => s.timestamp >= start.toISOString() && s.timestamp <= end.toISOString())
-      .reverse()
-      .toArray();
-    setSales(mySales);
-    setLoading(false);
-  }, [getPeriodRange, user.id]);
+    try {
+      const [start, end] = getPeriodRange();
+      let filtered = [];
+      try {
+        filtered = await getSales({ from: start.toISOString(), to: end.toISOString() });
+      } catch {
+        const allSales = await db.sales.toArray();
+        filtered = allSales.filter((sale) => {
+          const saleTime = new Date(sale.createdAt || sale.timestamp || sale.updatedAt);
+          const belongsToUser = String(sale.cashierId) === String(user.id) || sale.cashierName === user.name;
+          return belongsToUser && saleTime >= start && saleTime <= end;
+        });
+      }
+      filtered.sort((a, b) => new Date(b.createdAt || b.timestamp || b.updatedAt) - new Date(a.createdAt || a.timestamp || a.updatedAt));
+      setSales(filtered);
+    } catch {
+      setSales([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [getPeriodRange, user.id, user.name]);
 
   useEffect(() => { loadSales(); }, [loadSales]);
 
   const loadItems = async (saleId) => {
-    if (items[saleId]) { setExpanded(expanded === saleId ? null : saleId); return; }
-    const saleItems = await db.saleItems.where('saleId').equals(saleId).toArray();
-    setItems(prev => ({ ...prev, [saleId]: saleItems }));
-    setExpanded(saleId);
+    if (items[saleId]) {
+      setExpanded(expanded === saleId ? null : saleId);
+      return;
+    }
+    try {
+      const sale = await getSaleById(saleId);
+      setItems((prev) => ({ ...prev, [saleId]: sale.items || [] }));
+      setExpanded(saleId);
+    } catch {
+      const localItems = await db.saleItems.where('saleId').equals(saleId).toArray();
+      setItems((prev) => ({ ...prev, [saleId]: localItems || [] }));
+      setExpanded(localItems.length ? saleId : null);
+    }
   };
 
   const totalRevenue = sales.reduce((s, x) => s + x.totalAmount, 0);
-  const totalProfit = sales.reduce((s, x) => s + (x.profit || 0), 0);
   const cashCount = sales.filter(s => s.paymentMethod === 'cash').length;
   const mpesaCount = sales.filter(s => s.paymentMethod === 'mpesa').length;
 
@@ -74,7 +95,6 @@ export default function MySalesPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '24px' }}>
         {[
           { label: 'Total Sales', value: formatKsh(totalRevenue), icon: '💰', color: '#00d68f' },
-          { label: 'My Profit', value: formatKsh(totalProfit), icon: '📈', color: '#3b82f6' },
           { label: 'Transactions', value: sales.length, icon: '🛒', color: '#f59e0b' },
           { label: 'Cash / M-Pesa', value: `${cashCount} / ${mpesaCount}`, icon: '💳', color: '#8b5cf6' },
         ].map(s => (
@@ -125,7 +145,7 @@ export default function MySalesPage() {
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <div style={{ fontSize: '16px', fontWeight: '800', color: 'var(--accent-green)' }}>{formatKsh(sale.totalAmount)}</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Profit: {formatKsh(sale.profit || 0)}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Receipt total</div>
                 </div>
               </div>
 

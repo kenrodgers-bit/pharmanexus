@@ -398,6 +398,7 @@ div.table-row:hover { background: rgba(255,255,255,0.025); }
 @media (max-width: 760px) {
   .auth-card { padding: 22px; border-radius: 16px; }
   .two-column-fields { grid-template-columns: 1fr; }
+  .dashboard-grid { grid-template-columns: 1fr !important; }
   .modal { padding: 18px; max-height: 92vh; }
   [style*="grid-template-columns: 1fr 1fr"],
   [style*="grid-template-columns: repeat(3, 1fr)"],

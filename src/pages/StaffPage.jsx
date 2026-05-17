@@ -4,9 +4,13 @@ import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { formatDateTime, getAvatarColor, getInitials } from '../utils/helpers';
 import { hashPassword, isStrongPassword } from '../utils/security';
-import { Check, Edit3, Key, Plus, Shield, User, UserCheck, Users, UserX, X } from 'lucide-react';
+import { createUser, deleteUserAccount, getUsers, resetUserPassword, updateUserAccount } from '../api/users.js';
+import { Check, Edit3, Key, Plus, Shield, Trash2, User, UserCheck, Users, UserX, X } from 'lucide-react';
 
 const EMPTY = { name: '', username: '', email: '', phone: '', role: 'cashier', password: '', active: true };
+const isMongoId = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
+const shouldUseLocalFallback = (error) =>
+  !navigator.onLine || !error?.response || error.response.status === 404 || error.response.status >= 500;
 
 export default function StaffPage() {
   const { user } = useAuth();
@@ -20,8 +24,13 @@ export default function StaffPage() {
   const [newPwd, setNewPwd] = useState('');
 
   const loadStaff = useCallback(async () => {
-    const all = await db.users.toArray();
-    setStaff(all.filter((staffUser) => staffUser.id !== user.id));
+    try {
+      const apiUsers = await getUsers();
+      setStaff(apiUsers.filter((staffUser) => String(staffUser.id) !== String(user.id)));
+    } catch {
+      const all = await db.users.toArray();
+      setStaff(all.filter((staffUser) => String(staffUser.id) !== String(user.id)));
+    }
   }, [user.id]);
 
   useEffect(() => {
@@ -65,12 +74,6 @@ export default function StaffPage() {
     setSaving(true);
     try {
       const username = form.username.toLowerCase().trim();
-      const existing = await db.users.where('username').equals(username).first();
-      if (existing && existing.id !== editing) {
-        notify('Username already taken', 'error');
-        setSaving(false);
-        return;
-      }
 
       if (editing) {
         const updates = {
@@ -82,14 +85,26 @@ export default function StaffPage() {
           active: form.active,
         };
 
-        if (form.password) {
-          Object.assign(updates, await hashPassword(form.password), {
-            password: null,
-            passwordUpdatedAt: new Date().toISOString(),
-          });
+        if (isMongoId(editing)) {
+          await updateUserAccount(editing, updates);
+          if (form.password) {
+            await resetUserPassword(editing, form.password);
+          }
+        } else {
+          const existing = await db.users.where('username').equals(username).first();
+          if (existing && existing.id !== editing) {
+            notify('Username already taken', 'error');
+            setSaving(false);
+            return;
+          }
+          if (form.password) {
+            Object.assign(updates, await hashPassword(form.password), {
+              password: null,
+              passwordUpdatedAt: new Date().toISOString(),
+            });
+          }
+          await db.users.update(editing, updates);
         }
-
-        await db.users.update(editing, updates);
         await db.auditLogs.add({
           userId: user.id,
           userName: user.name,
@@ -100,20 +115,38 @@ export default function StaffPage() {
         });
         notify('Staff updated.', 'success');
       } else {
-        const passwordFields = await hashPassword(form.password);
-        await db.users.add({
-          ...form,
-          ...passwordFields,
-          password: null,
-          username,
-          name: form.name.trim(),
-          email: form.email.trim(),
-          phone: form.phone.trim(),
-          createdAt: new Date().toISOString(),
-          lastLogin: null,
-          avatar: null,
-          passwordUpdatedAt: new Date().toISOString(),
-        });
+        try {
+          await createUser({
+            name: form.name.trim(),
+            username,
+            email: form.email.trim(),
+            phone: form.phone.trim(),
+            role: form.role,
+            password: form.password,
+          });
+        } catch (error) {
+          if (!shouldUseLocalFallback(error)) throw error;
+          const existing = await db.users.where('username').equals(username).first();
+          if (existing) {
+            notify('Username already taken', 'error');
+            setSaving(false);
+            return;
+          }
+          const passwordFields = await hashPassword(form.password);
+          await db.users.add({
+            ...form,
+            ...passwordFields,
+            password: null,
+            username,
+            name: form.name.trim(),
+            email: form.email.trim(),
+            phone: form.phone.trim(),
+            createdAt: new Date().toISOString(),
+            lastLogin: null,
+            avatar: null,
+            passwordUpdatedAt: new Date().toISOString(),
+          });
+        }
         await db.auditLogs.add({
           userId: user.id,
           userName: user.name,
@@ -135,7 +168,11 @@ export default function StaffPage() {
   };
 
   const toggleActive = async (staffUser) => {
-    await db.users.update(staffUser.id, { active: !staffUser.active });
+    if (isMongoId(staffUser.id)) {
+      await updateUserAccount(staffUser.id, { active: !staffUser.active });
+    } else {
+      await db.users.update(staffUser.id, { active: !staffUser.active });
+    }
     await db.auditLogs.add({
       userId: user.id,
       userName: user.name,
@@ -153,11 +190,15 @@ export default function StaffPage() {
       notify('Password must be at least 8 characters', 'error');
       return;
     }
-    await db.users.update(showResetPwd.id, {
-      ...(await hashPassword(newPwd)),
-      password: null,
-      passwordUpdatedAt: new Date().toISOString(),
-    });
+    if (isMongoId(showResetPwd.id)) {
+      await resetUserPassword(showResetPwd.id, newPwd);
+    } else {
+      await db.users.update(showResetPwd.id, {
+        ...(await hashPassword(newPwd)),
+        password: null,
+        passwordUpdatedAt: new Date().toISOString(),
+      });
+    }
     await db.auditLogs.add({
       userId: user.id,
       userName: user.name,
@@ -169,6 +210,29 @@ export default function StaffPage() {
     notify('Password reset.', 'success');
     setShowResetPwd(null);
     setNewPwd('');
+  };
+
+  const removeStaff = async (staffUser) => {
+    if (!window.confirm(`Remove ${staffUser.name}? This cannot be undone.`)) return;
+    try {
+      if (isMongoId(staffUser.id)) {
+        await deleteUserAccount(staffUser.id);
+      } else {
+        await db.users.delete(staffUser.id);
+      }
+      await db.auditLogs.add({
+        userId: user.id,
+        userName: user.name,
+        action: 'STAFF_REMOVE',
+        details: `Removed staff: ${staffUser.name}`,
+        timestamp: new Date().toISOString(),
+        synced: false,
+      });
+      notify(`${staffUser.name} removed`, 'info');
+      loadStaff();
+    } catch (error) {
+      notify('Error: ' + (error?.response?.data?.error || error.message), 'error');
+    }
   };
 
   const activeStaff = staff.filter((staffUser) => staffUser.active);
@@ -246,6 +310,9 @@ export default function StaffPage() {
                 </button>
                 <button className={staffUser.active ? 'staff-action staff-action-red' : 'staff-action staff-action-green'} onClick={() => toggleActive(staffUser)}>
                   {staffUser.active ? <><UserX size={12} /> Deactivate</> : <><UserCheck size={12} /> Activate</>}
+                </button>
+                <button className="staff-action staff-action-red" onClick={() => removeStaff(staffUser)}>
+                  <Trash2 size={12} /> Remove
                 </button>
               </div>
             </div>

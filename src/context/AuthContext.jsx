@@ -1,166 +1,152 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { db, ensureDefaultSettings } from '../db/database';
 import {
-  buildSession,
-  hashPassword,
-  isSessionValid,
-  isStrongPassword,
-  verifyPassword,
-} from '../utils/security';
+  loginApi,
+  refreshAuth,
+  setupApi,
+  logoutApi,
+} from '../api/auth.js';
+import { db } from '../db/database.js';
+import { hashPassword, isStrongPassword, verifyPassword } from '../utils/security.js';
 
 const AuthContext = createContext(null);
-const SESSION_KEY = 'chemist_session';
+const USER_KEY = 'chemist_user';
+
+const shouldUseLocalFallback = (error) =>
+  !navigator.onLine || !error?.response || error.response.status === 404 || error.response.status >= 500;
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const restoreSession = () => {
-      const stored = localStorage.getItem(SESSION_KEY);
-      if (!stored) {
-        setLoading(false);
-        return;
+    const restoreCachedUser = () => {
+      const stored = localStorage.getItem(USER_KEY);
+      if (!stored) return null;
+      try {
+        return JSON.parse(stored);
+      } catch {
+        localStorage.removeItem(USER_KEY);
+        return null;
+      }
+    };
+
+    const bootstrapAuth = async () => {
+      setLoading(true);
+      const cachedUser = restoreCachedUser();
+      if (cachedUser) {
+        setUser(cachedUser);
       }
 
       try {
-        const session = JSON.parse(stored);
-        if (isSessionValid(session)) {
-          setUser(session.user);
+        const data = await refreshAuth();
+        if (data?.user) {
+          setUser(data.user);
+          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
         } else {
-          localStorage.removeItem(SESSION_KEY);
+          setUser(null);
+          localStorage.removeItem(USER_KEY);
         }
-      } catch (error) {
-        console.warn('Unable to restore saved session', error);
-        localStorage.removeItem(SESSION_KEY);
+      } catch {
+        if (!cachedUser) {
+          setUser(null);
+          localStorage.removeItem(USER_KEY);
+        }
       } finally {
         setLoading(false);
       }
     };
 
-    restoreSession();
+    bootstrapAuth();
   }, []);
 
-  const persistSession = (sessionUser) => {
-    const cleanUser = { ...sessionUser };
-    delete cleanUser.password;
-    delete cleanUser.passwordHash;
-    delete cleanUser.passwordSalt;
-    delete cleanUser.passwordAlgorithm;
-    delete cleanUser.passwordIterations;
-
-    const session = buildSession(cleanUser);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    setUser(cleanUser);
-    return cleanUser;
-  };
-
-  const migrateLegacyPassword = async (foundUser, password) => {
-    if (!foundUser.password || foundUser.password !== password) return false;
-    const passwordFields = await hashPassword(password);
-    await db.users.update(foundUser.id, {
-      ...passwordFields,
-      password: null,
-      passwordUpdatedAt: new Date().toISOString(),
-    });
-    return true;
+  const persistUser = (profile) => {
+    const safeProfile = { ...profile };
+    delete safeProfile.password;
+    delete safeProfile.passwordHash;
+    delete safeProfile.passwordSalt;
+    localStorage.setItem(USER_KEY, JSON.stringify(safeProfile));
+    setUser(safeProfile);
+    return safeProfile;
   };
 
   const login = async (username, password) => {
-    const foundUser = await db.users
-      .where('username')
-      .equals(username.toLowerCase().trim())
-      .first();
-
-    if (!foundUser) throw new Error('Invalid username or password');
-    if (!foundUser.active) throw new Error('Account has been deactivated. Contact admin.');
-
-    const passwordOk =
-      (await verifyPassword(password, foundUser)) ||
-      (await migrateLegacyPassword(foundUser, password));
-
-    if (!passwordOk) throw new Error('Invalid username or password');
-
-    const lastLogin = new Date().toISOString();
-    await db.users.update(foundUser.id, { lastLogin });
-    await db.auditLogs.add({
-      userId: foundUser.id,
-      userName: foundUser.name,
-      action: 'LOGIN',
-      details: `User ${foundUser.name} logged in`,
-      timestamp: lastLogin,
-      synced: false,
-    });
-
-    return persistSession({ ...foundUser, lastLogin });
+    try {
+      const data = await loginApi(username, password);
+      return persistUser(data.user);
+    } catch (error) {
+      if (!shouldUseLocalFallback(error)) throw error;
+      const localUser = await db.users.where('username').equals(username.toLowerCase().trim()).first();
+      if (!localUser || !localUser.active || !(await verifyPassword(password, localUser))) {
+        throw new Error('Invalid username or password', { cause: error });
+      }
+      const lastLogin = new Date().toISOString();
+      await db.users.update(localUser.id, { lastLogin });
+      await db.auditLogs.add({
+        userId: localUser.id,
+        userName: localUser.name,
+        action: 'LOGIN',
+        details: 'User signed in with offline local credentials',
+        timestamp: lastLogin,
+        synced: false,
+      });
+      return persistUser({ ...localUser, lastLogin });
+    }
   };
 
-  const createOwnerAccount = async ({ name, username, email, phone, password, chemistName }) => {
-    const existingUsers = await db.users.count();
-    if (existingUsers > 0) {
-      throw new Error('Owner setup has already been completed.');
+  const createOwnerAccount = async (payload) => {
+    try {
+      const data = await setupApi(payload);
+      return persistUser(data.user);
+    } catch (error) {
+      if (!shouldUseLocalFallback(error)) throw error;
+      if (!isStrongPassword(payload.password)) {
+        throw new Error('Password must be at least 8 characters', { cause: error });
+      }
+      const existingUsers = await db.users.count();
+      if (existingUsers > 0) {
+        throw new Error('Owner setup has already been completed', { cause: error });
+      }
+      const username = payload.username.toLowerCase().trim();
+      const passwordFields = await hashPassword(payload.password);
+      const id = await db.users.add({
+        name: payload.name.trim(),
+        username,
+        email: payload.email?.trim() || '',
+        phone: payload.phone?.trim() || '',
+        role: 'admin',
+        active: true,
+        ...passwordFields,
+        password: null,
+        avatar: null,
+        createdAt: new Date().toISOString(),
+        lastLogin: new Date().toISOString(),
+        passwordUpdatedAt: new Date().toISOString(),
+      });
+      await Promise.all([
+        db.settings.put({ key: 'chemist_name', value: payload.chemistName?.trim() || '' }),
+        db.settings.put({ key: 'chemist_phone', value: payload.phone?.trim() || '' }),
+        db.settings.put({ key: 'chemist_email', value: payload.email?.trim() || '' }),
+      ]);
+      const owner = await db.users.get(id);
+      return persistUser(owner);
     }
-    if (!name || !username || !password) {
-      throw new Error('Owner name, username, and password are required.');
-    }
-    if (!isStrongPassword(password)) {
-      throw new Error('Password must be at least 8 characters.');
-    }
-
-    const passwordFields = await hashPassword(password);
-    const now = new Date().toISOString();
-    const owner = {
-      username: username.toLowerCase().trim(),
-      name: name.trim(),
-      email: email?.trim() || '',
-      phone: phone?.trim() || '',
-      ...passwordFields,
-      role: 'admin',
-      active: true,
-      avatar: null,
-      createdAt: now,
-      lastLogin: now,
-      passwordUpdatedAt: now,
-    };
-
-    const ownerId = await db.users.add(owner);
-    await ensureDefaultSettings({
-      chemist_name: chemistName?.trim() || '',
-      chemist_phone: phone?.trim() || '',
-      chemist_email: email?.trim() || '',
-    });
-    await db.auditLogs.add({
-      userId: ownerId,
-      userName: owner.name,
-      action: 'OWNER_SETUP',
-      details: 'Initial owner account created',
-      timestamp: now,
-      synced: false,
-    });
-
-    return persistSession({ ...owner, id: ownerId });
   };
 
   const logout = async () => {
-    if (user) {
-      await db.auditLogs.add({
-        userId: user.id,
-        userName: user.name,
-        action: 'LOGOUT',
-        details: `User ${user.name} logged out`,
-        timestamp: new Date().toISOString(),
-        synced: false,
-      });
+    try {
+      await logoutApi();
+    } catch (error) {
+      console.warn('Logout request failed', error);
     }
-    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(USER_KEY);
     setUser(null);
   };
 
   const updateUser = (updates) => {
     const updated = { ...user, ...updates };
-    const session = buildSession(updated);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    localStorage.setItem(USER_KEY, JSON.stringify(updated));
     setUser(updated);
+    return updated;
   };
 
   return (

@@ -4,7 +4,7 @@ import { getInitials, getAvatarColor } from '../utils/helpers';
 import {
   LayoutDashboard, ShoppingCart, Package, Users, BarChart3,
   FileText, Settings, LogOut, Pill, ChevronRight,
-  AlertTriangle, ClipboardList, MessageCircle, X
+  AlertTriangle, ClipboardList, X
 } from 'lucide-react';
 
 const NAV_ADMIN = [
@@ -15,24 +15,24 @@ const NAV_ADMIN = [
   { icon: BarChart3, label: 'Sales Reports', path: 'reports' },
   { icon: FileText, label: 'Audit Logs', path: 'audit' },
   { icon: AlertTriangle, label: 'Alerts', path: 'alerts', badge: true },
-  { icon: MessageCircle, label: 'WhatsApp Reports', path: 'whatsapp' },
   { icon: Settings, label: 'Settings', path: 'settings' },
 ];
 
 const NAV_CASHIER = [
+  { icon: LayoutDashboard, label: 'Dashboard', path: 'dashboard' },
   { icon: ShoppingCart, label: 'Point of Sale', path: 'pos' },
   { icon: ClipboardList, label: 'My Sales', path: 'my-sales' },
   { icon: Settings, label: 'My Profile', path: 'profile' },
 ];
 
-export default function Sidebar({ currentPage, setCurrentPage, alertCount }) {
+export default function Sidebar({ currentPage, navigate, alertCount }) {
   const { user, logout } = useAuth();
   const { sidebarOpen, setSidebarOpen } = useApp();
   const isAdmin = user?.role === 'admin';
   const navItems = isAdmin ? NAV_ADMIN : NAV_CASHIER;
 
-  const navigate = (path) => {
-    setCurrentPage(path);
+  const navigateTo = (path) => {
+    navigate(path);
     setSidebarOpen(false);
   };
 
@@ -60,9 +60,9 @@ export default function Sidebar({ currentPage, setCurrentPage, alertCount }) {
                 <Pill size={18} color="#000" />
               </div>
               <div>
-                <div style={{ fontWeight: '800', fontSize: '15px', color: 'var(--text-primary)', lineHeight: 1 }}>KemistPOS</div>
+                <div style={{ fontWeight: '800', fontSize: '15px', color: 'var(--text-primary)', lineHeight: 1 }}>PharmaNexus</div>
                 <div style={{ fontSize: '11px', color: 'var(--accent-green)', fontWeight: '600' }}>
-                  {isAdmin ? '⭐ Admin' : '🏪 Cashier'}
+                  {isAdmin ? 'Admin' : 'Cashier'}
                 </div>
               </div>
             </div>
@@ -84,7 +84,7 @@ export default function Sidebar({ currentPage, setCurrentPage, alertCount }) {
             return (
               <button
                 key={item.path}
-                onClick={() => navigate(item.path)}
+                onClick={() => navigateTo(item.path)}
                 className={`nav-item${isActive ? ' active' : ''}`}
                 style={{ width: '100%', textAlign: 'left', position: 'relative' }}
               >
@@ -108,7 +108,7 @@ export default function Sidebar({ currentPage, setCurrentPage, alertCount }) {
         {/* User section */}
         <div style={{ padding: '12px 8px', borderTop: '1px solid var(--border)', flexShrink: 0 }}>
           <button
-            onClick={() => navigate(isAdmin ? 'settings' : 'profile')}
+            onClick={() => navigateTo(isAdmin ? 'settings' : 'profile')}
             style={{
               width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
               padding: '10px', borderRadius: '12px', background: 'none', border: 'none',

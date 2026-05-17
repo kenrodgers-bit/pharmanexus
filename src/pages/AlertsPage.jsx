@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react';
-import { db } from '../db/database';
+import { getProducts } from '../api/products.js';
 import { formatKsh, formatDate, isExpired, isExpiringSoon, isLowStock, daysUntilExpiry } from '../utils/helpers';
 import { AlertTriangle, Clock, TrendingDown } from 'lucide-react';
 
-export default function AlertsPage({ setCurrentPage }) {
+export default function AlertsPage({ navigate }) {
   const [products, setProducts] = useState([]);
   const [tab, setTab] = useState('lowstock');
 
-  useEffect(() => { db.products.toArray().then(setProducts); }, []);
+  useEffect(() => {
+    const loadProducts = async () => {
+      const products = await getProducts();
+      setProducts(products);
+    };
+    loadProducts();
+  }, []);
 
   const lowStock = products.filter(p => isLowStock(p.quantity, p.minStock || 10) && !isExpired(p.expiryDate));
   const expired = products.filter(p => isExpired(p.expiryDate));
@@ -69,7 +75,7 @@ export default function AlertsPage({ setCurrentPage }) {
               {tab === 'lowstock' ? '⚠️ Low Stock Products' : tab === 'expired' ? '🚨 Expired Products' : '⏰ Expiring Within 90 Days'}
             </h3>
             <button
-              onClick={() => setCurrentPage('stock')}
+              onClick={() => navigate('stock')}
               style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-green)', fontSize: '13px', fontWeight: '600' }}
             >
               Manage Stock →

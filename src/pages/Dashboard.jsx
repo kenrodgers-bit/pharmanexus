@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { db } from '../db/database';
 import { formatKsh, formatDateTime, isLowStock, isExpired, isExpiringSoon } from '../utils/helpers';
 import { useAuth } from '../context/AuthContext';
+import { getDashboardOverview } from '../api/dashboard.js';
 import {
   TrendingUp, TrendingDown, Package,
   Users, DollarSign, Activity, ArrowUpRight
@@ -12,8 +13,9 @@ import {
 } from 'recharts';
 import { format, subDays, startOfDay, endOfDay } from 'date-fns';
 
-export default function Dashboard({ setCurrentPage }) {
+export default function Dashboard({ navigate }) {
   const { user } = useAuth();
+  const [overview, setOverview] = useState(null);
   const [stats, setStats] = useState(null);
   const [salesChart, setSalesChart] = useState([]);
   const [topProducts, setTopProducts] = useState([]);
@@ -21,7 +23,16 @@ export default function Dashboard({ setCurrentPage }) {
   const [cashierStats, setCashierStats] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { loadDashboard(); }, []);
+  useEffect(() => { loadDashboard(); loadOverview(); }, []);
+
+  const loadOverview = async () => {
+    try {
+      const data = await getDashboardOverview();
+      setOverview(data);
+    } catch (error) {
+      console.warn('Unable to fetch backend overview', error);
+    }
+  };
 
   const loadDashboard = async () => {
     setLoading(true);
@@ -131,6 +142,11 @@ export default function Dashboard({ setCurrentPage }) {
         <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '14px' }}>
           Here's what's happening at your chemist today
         </p>
+        {overview && (
+          <div style={{ marginTop: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+            Live backend overview: {overview.salesCount} sales, {overview.productCount} products, {overview.lowStock} low stock, {overview.expiredCount} expired
+          </div>
+        )}
       </div>
 
       {/* Stat Cards */}
@@ -141,25 +157,25 @@ export default function Dashboard({ setCurrentPage }) {
           trend={stats?.trend ? `${stats.trend > 0 ? '+' : ''}${stats.trend}% vs yesterday` : null}
           trendUp={stats?.trend > 0}
           sub={`${stats?.todayTransactions} transactions`}
-          onClick={() => setCurrentPage('reports')}
+          onClick={() => navigate('reports')}
         />
         <StatCard
           title="Today's Profit" value={formatKsh(stats?.todayProfit)}
           icon={<TrendingUp size={20} />} color="blue"
           sub={`${stats?.todayProfit > 0 ? ((stats.todayProfit / stats.todayTotal) * 100).toFixed(0) : 0}% margin`}
-          onClick={() => setCurrentPage('reports')}
+          onClick={() => navigate('reports')}
         />
         <StatCard
           title="Stock Value" value={formatKsh(stats?.totalStockValue)}
           icon={<Package size={20} />} color="purple"
           sub={`${stats?.totalProducts} products`}
-          onClick={() => setCurrentPage('stock')}
+          onClick={() => navigate('stock')}
         />
         <StatCard
           title="Active Staff" value={stats?.activeCashiers}
           icon={<Users size={20} />} color="orange"
           sub={`of ${stats?.cashierCount} cashiers`}
-          onClick={() => setCurrentPage('staff')}
+          onClick={() => navigate('staff')}
         />
       </div>
 
@@ -171,7 +187,7 @@ export default function Dashboard({ setCurrentPage }) {
               icon="⚠️"
               text={`${stats.lowStockCount} products are running low on stock`}
               color="#f59e0b"
-              onClick={() => setCurrentPage('alerts')}
+              onClick={() => navigate('alerts')}
             />
           )}
           {stats?.expiredCount > 0 && (
@@ -179,7 +195,7 @@ export default function Dashboard({ setCurrentPage }) {
               icon="🚨"
               text={`${stats.expiredCount} products have expired`}
               color="#ef4444"
-              onClick={() => setCurrentPage('alerts')}
+              onClick={() => navigate('alerts')}
             />
           )}
           {stats?.expiringSoonCount > 0 && (
@@ -187,7 +203,7 @@ export default function Dashboard({ setCurrentPage }) {
               icon="⏰"
               text={`${stats.expiringSoonCount} products expiring within 90 days`}
               color="#3b82f6"
-              onClick={() => setCurrentPage('alerts')}
+              onClick={() => navigate('alerts')}
             />
           )}
         </div>
@@ -267,7 +283,7 @@ export default function Dashboard({ setCurrentPage }) {
         <div className="card" style={{ padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '700' }}>Recent Sales</h3>
-            <button onClick={() => setCurrentPage('reports')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-green)', fontSize: '13px', fontWeight: '600' }}>
+            <button onClick={() => navigate('reports')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-green)', fontSize: '13px', fontWeight: '600' }}>
               View All →
             </button>
           </div>
@@ -297,7 +313,7 @@ export default function Dashboard({ setCurrentPage }) {
         <div className="card" style={{ padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '700' }}>Today's Cashiers</h3>
-            <button onClick={() => setCurrentPage('staff')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-green)', fontSize: '13px', fontWeight: '600' }}>
+            <button onClick={() => navigate('staff')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-green)', fontSize: '13px', fontWeight: '600' }}>
               Manage →
             </button>
           </div>

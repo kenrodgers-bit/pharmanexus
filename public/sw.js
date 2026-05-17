@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kemistpos-v3';
+const CACHE_NAME = 'pharmanexus-v1';
 const APP_SHELL = [
   './',
   './index.html',
@@ -59,7 +59,7 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('sync', (event) => {
-  if (event.tag !== 'kemistpos-sync') return;
+  if (event.tag !== 'pharmanexus-sync') return;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       clients.forEach((client) => client.postMessage({ type: 'SYNC_REQUESTED' }));
