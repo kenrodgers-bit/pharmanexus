@@ -52,7 +52,7 @@ Required server variables:
 - `MONGODB_DB`
 - `JWT_SECRET`
 - `JWT_REFRESH_SECRET`
-- `CORS_ORIGIN`
+- `CORS_ORIGIN` optional. Leave unset for same-origin Render deployment. Set it only if the frontend and API are hosted on different domains.
 
 Client variable:
 
@@ -60,15 +60,22 @@ Client variable:
 
 ## Deployment
 
-Recommended Render deployment:
+Recommended free Render deployment:
 
 1. Push this repo to GitHub.
 2. Create a Render Blueprint from `render.yaml`: https://dashboard.render.com/blueprint/new?repo=https://github.com/kenrodgers-bit/pharmanexus
-3. Add production secrets from `.env.example`.
-4. Build command: `npm ci && npm run build`.
-5. Start command: `npm start`.
+3. Confirm the service plan is `free`.
+4. Add `MONGODB_URI` from MongoDB Atlas when Render asks for secrets.
+5. Build command: `npm ci && npm run build`.
+6. Start command: `npm start`.
 
-The Express server serves the built PWA from `dist` and exposes `/api/*`.
+The Express server serves the built PWA from `dist` and exposes `/api/*`. Vercel Hobby can host the static PWA, but this repository is currently a full Express + MongoDB API, so Render Free is the safer no-cost deployment target without a serverless refactor.
+
+Render Free daily-use note:
+
+- Free services can spin down after idle time. The first customer after a quiet period may wait while the service wakes.
+- Offline POS mode still keeps sales locally on the device and syncs when the API is reachable.
+- For a busy chemist that needs always-on zero-delay access, upgrade only the Render service later; the app code does not need to change.
 
 Required Render secret:
 

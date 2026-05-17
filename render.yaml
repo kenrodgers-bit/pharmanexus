@@ -1,8 +1,11 @@
 services:
   - type: web
     name: pharmanexus
-    env: node
-    plan: starter
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -10,7 +13,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: PORT
-        value: 8080
+        value: 10000
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB
@@ -19,5 +22,3 @@ services:
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
-      - key: CORS_ORIGIN
-        sync: false

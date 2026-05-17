@@ -25,7 +25,11 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const port = Number(process.env.PORT || 8080);
 const isProduction = process.env.NODE_ENV === 'production';
-const origins = process.env.CORS_ORIGIN?.split(',').map((origin) => origin.trim()) || true;
+const configuredOrigins =
+  process.env.CORS_ORIGIN?.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean) || [];
+const origins = configuredOrigins.length > 0 ? configuredOrigins : isProduction ? false : true;
 
 app.set('trust proxy', true);
 app.use(helmet({ contentSecurityPolicy: false }));
