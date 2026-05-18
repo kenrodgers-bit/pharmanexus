@@ -60,7 +60,25 @@ Client variable:
 
 ## Deployment
 
-Recommended free Render deployment:
+Recommended long-term free deployment: **Koyeb Free + MongoDB Atlas Free**.
+
+Koyeb is the preferred free host for this full-stack build because it can run the existing Express server and React PWA together from the included `Dockerfile`. Free services can still scale to zero after idle time, but this is the best no-cost fit without refactoring the backend into serverless functions.
+
+Koyeb setup:
+
+1. Push this repo to GitHub.
+2. Create a Koyeb Web Service from the GitHub repo.
+3. Choose **Dockerfile** build mode.
+4. Select the free instance.
+5. Set environment variables:
+   - `MONGODB_URI`
+   - `MONGODB_DB=pharmanexus`
+   - `JWT_SECRET`
+   - `JWT_REFRESH_SECRET`
+6. Leave `VITE_API_BASE_URL` empty so the PWA uses same-origin `/api`.
+7. Deploy, then open the Koyeb public URL on Android Chrome and tap **Install app**.
+
+Backup free Render deployment:
 
 1. Push this repo to GitHub.
 2. Create a Render Blueprint from `render.yaml`: https://dashboard.render.com/blueprint/new?repo=https://github.com/kenrodgers-bit/pharmanexus
@@ -71,11 +89,11 @@ Recommended free Render deployment:
 
 The Express server serves the built PWA from `dist` and exposes `/api/*`. Vercel Hobby can host the static PWA, but this repository is currently a full Express + MongoDB API, so Render Free is the safer no-cost deployment target without a serverless refactor.
 
-Render Free daily-use note:
+Free-host daily-use note:
 
 - Free services can spin down after idle time. The first customer after a quiet period may wait while the service wakes.
 - Offline POS mode still keeps sales locally on the device and syncs when the API is reachable.
-- For a busy chemist that needs always-on zero-delay access, upgrade only the Render service later; the app code does not need to change.
+- For a busy chemist that needs always-on zero-delay access, upgrade only the web service later; the app code does not need to change.
 
 Required Render secret:
 

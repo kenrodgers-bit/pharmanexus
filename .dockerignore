@@ -1,0 +1,14 @@
+.git
+.sixth
+.vercel
+dist
+node_modules
+output
+logs
+*.log
+.env
+.env.*
+!.env.example
+*.local
+Dockerfile
+README.md
