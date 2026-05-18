@@ -2,9 +2,13 @@ import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/database';
+import { changePasswordApi, updateProfileApi } from '../api/auth.js';
 import { getInitials, getAvatarColor, formatDateTime } from '../utils/helpers';
 import { hashPassword, isStrongPassword, verifyPassword } from '../utils/security';
 import { Eye, EyeOff, Camera, Save } from 'lucide-react';
+
+const shouldUseLocalFallback = (error) =>
+  !navigator.onLine || !error?.response || error.response.status === 404 || error.response.status >= 500;
 
 export default function ProfilePage() {
   const { user, updateUser } = useAuth();
@@ -17,19 +21,31 @@ export default function ProfilePage() {
     if (!pwdForm.current || !pwdForm.newPwd || !pwdForm.confirm) { notify('Fill all fields', 'error'); return; }
     if (pwdForm.newPwd !== pwdForm.confirm) { notify('Passwords do not match', 'error'); return; }
     if (!isStrongPassword(pwdForm.newPwd)) { notify('Password must be at least 8 characters', 'error'); return; }
-    const dbUser = await db.users.get(user.id);
-    const currentOk = await verifyPassword(pwdForm.current, dbUser);
-    if (!dbUser || (!currentOk && dbUser.password !== pwdForm.current)) { notify('Current password incorrect', 'error'); return; }
     setSaving(true);
-    await db.users.update(user.id, {
-      ...(await hashPassword(pwdForm.newPwd)),
-      password: null,
-      passwordUpdatedAt: new Date().toISOString(),
-    });
-    await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PASSWORD_CHANGE', details: 'User changed password', timestamp: new Date().toISOString(), synced: false });
-    notify('Password changed.', 'success');
-    setPwdForm({ current: '', newPwd: '', confirm: '' });
-    setSaving(false);
+    try {
+      try {
+        await changePasswordApi({ currentPassword: pwdForm.current, newPassword: pwdForm.newPwd });
+      } catch (error) {
+        if (!shouldUseLocalFallback(error)) throw error;
+        const dbUser = await db.users.get(user.id);
+        const currentOk = await verifyPassword(pwdForm.current, dbUser);
+        if (!dbUser || (!currentOk && dbUser.password !== pwdForm.current)) {
+          throw new Error('Current password incorrect', { cause: error });
+        }
+        await db.users.update(user.id, {
+          ...(await hashPassword(pwdForm.newPwd)),
+          password: null,
+          passwordUpdatedAt: new Date().toISOString(),
+        });
+      }
+      await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PASSWORD_CHANGE', details: 'User changed password', timestamp: new Date().toISOString(), synced: false });
+      notify('Password changed.', 'success');
+      setPwdForm({ current: '', newPwd: '', confirm: '' });
+    } catch (error) {
+      notify(error?.response?.data?.error || error.message || 'Password change failed', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAvatar = async (e) => {
@@ -37,12 +53,25 @@ export default function ProfilePage() {
     if (!file || file.size > 500000) { notify('Image too large (max 500KB)', 'error'); return; }
     const reader = new FileReader();
     reader.onload = async (ev) => {
-      await db.users.update(user.id, { avatar: ev.target.result });
-      updateUser({ avatar: ev.target.result });
+      const avatarUrl = ev.target.result;
+      try {
+        const response = await updateProfileApi({ avatarUrl });
+        updateUser(response.user || { avatarUrl });
+        await db.users.update(user.id, { avatar: avatarUrl, avatarUrl });
+      } catch (error) {
+        if (!shouldUseLocalFallback(error)) {
+          notify(error?.response?.data?.error || error.message || 'Photo update failed', 'error');
+          return;
+        }
+        await db.users.update(user.id, { avatar: avatarUrl, avatarUrl });
+        updateUser({ avatar: avatarUrl, avatarUrl });
+      }
       notify('Photo updated!', 'success');
     };
     reader.readAsDataURL(file);
   };
+
+  const avatar = user?.avatarUrl || user?.avatar;
 
   return (
     <div style={{ padding: '24px', maxWidth: '600px' }} className="fade-in">
@@ -52,12 +81,12 @@ export default function ProfilePage() {
       <div className="card" style={{ padding: '28px', marginBottom: '16px', textAlign: 'center' }}>
         <div style={{
           width: '90px', height: '90px', borderRadius: '24px',
-          background: user?.avatar ? 'none' : getAvatarColor(user?.name),
+          background: avatar ? 'none' : getAvatarColor(user?.name),
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           fontSize: '28px', fontWeight: '800', color: '#000',
           marginBottom: '16px', overflow: 'hidden',
         }}>
-          {user?.avatar ? <img src={user.avatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : getInitials(user?.name)}
+          {avatar ? <img src={avatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : getInitials(user?.name)}
         </div>
         <div style={{ fontSize: '20px', fontWeight: '800' }}>{user?.name}</div>
         <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>@{user?.username} · {user?.role}</div>

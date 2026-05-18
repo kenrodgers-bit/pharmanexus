@@ -2,9 +2,13 @@ import { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../db/database';
+import { changePasswordApi, updateProfileApi } from '../api/auth.js';
 import { hashPassword, isStrongPassword, verifyPassword } from '../utils/security';
 
 import { Save, Sun, Moon, Store, Eye, EyeOff, Camera, Trash2 } from 'lucide-react';
+
+const shouldUseLocalFallback = (error) =>
+  !navigator.onLine || !error?.response || error.response.status === 404 || error.response.status >= 500;
 
 export default function SettingsPage() {
   const { settings, saveSetting, darkMode, toggleDarkMode, notify } = useApp();
@@ -42,19 +46,31 @@ export default function SettingsPage() {
     }
     if (pwdForm.newPwd !== pwdForm.confirm) { notify('Passwords do not match', 'error'); return; }
     if (!isStrongPassword(pwdForm.newPwd)) { notify('Password must be at least 8 characters', 'error'); return; }
-    const dbUser = await db.users.get(user.id);
-    const currentOk = await verifyPassword(pwdForm.current, dbUser);
-    if (!dbUser || (!currentOk && dbUser.password !== pwdForm.current)) { notify('Current password is incorrect', 'error'); return; }
     setSavingPwd(true);
-    await db.users.update(user.id, {
-      ...(await hashPassword(pwdForm.newPwd)),
-      password: null,
-      passwordUpdatedAt: new Date().toISOString(),
-    });
-    await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PASSWORD_CHANGE', details: 'User changed their own password', timestamp: new Date().toISOString(), synced: false });
-    notify('Password changed.', 'success');
-    setPwdForm({ current: '', newPwd: '', confirm: '' });
-    setSavingPwd(false);
+    try {
+      try {
+        await changePasswordApi({ currentPassword: pwdForm.current, newPassword: pwdForm.newPwd });
+      } catch (error) {
+        if (!shouldUseLocalFallback(error)) throw error;
+        const dbUser = await db.users.get(user.id);
+        const currentOk = await verifyPassword(pwdForm.current, dbUser);
+        if (!dbUser || (!currentOk && dbUser.password !== pwdForm.current)) {
+          throw new Error('Current password is incorrect', { cause: error });
+        }
+        await db.users.update(user.id, {
+          ...(await hashPassword(pwdForm.newPwd)),
+          password: null,
+          passwordUpdatedAt: new Date().toISOString(),
+        });
+      }
+      await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PASSWORD_CHANGE', details: 'User changed their own password', timestamp: new Date().toISOString(), synced: false });
+      notify('Password changed.', 'success');
+      setPwdForm({ current: '', newPwd: '', confirm: '' });
+    } catch (error) {
+      notify(error?.response?.data?.error || error.message || 'Password change failed', 'error');
+    } finally {
+      setSavingPwd(false);
+    }
   };
 
   const handleAvatarChange = async (e) => {
@@ -64,12 +80,24 @@ export default function SettingsPage() {
     const reader = new FileReader();
     reader.onload = async (ev) => {
       const dataUrl = ev.target.result;
-      await db.users.update(user.id, { avatar: dataUrl });
-      updateUser({ avatar: dataUrl });
+      try {
+        const response = await updateProfileApi({ avatarUrl: dataUrl });
+        updateUser(response.user || { avatar: dataUrl, avatarUrl: dataUrl });
+        await db.users.update(user.id, { avatar: dataUrl, avatarUrl: dataUrl });
+      } catch (error) {
+        if (!shouldUseLocalFallback(error)) {
+          notify(error?.response?.data?.error || error.message || 'Photo update failed', 'error');
+          return;
+        }
+        await db.users.update(user.id, { avatar: dataUrl, avatarUrl: dataUrl });
+        updateUser({ avatar: dataUrl, avatarUrl: dataUrl });
+      }
       notify('Profile photo updated!', 'success');
     };
     reader.readAsDataURL(file);
   };
+
+  const avatar = user?.avatarUrl || user?.avatar;
 
   const tabs = [
     { id: 'business', label: '🏪 Business Info' },
@@ -157,8 +185,8 @@ export default function SettingsPage() {
                 background: '#00d68f', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 fontSize: '28px', fontWeight: '800', color: '#000', overflow: 'hidden', flexShrink: 0,
               }}>
-                {user?.avatar
-                  ? <img src={user.avatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                {avatar
+                  ? <img src={avatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   : (user?.name || '?').split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
                 }
               </div>

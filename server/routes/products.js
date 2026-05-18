@@ -1,6 +1,8 @@
 import express from 'express';
 import { body, param, query } from 'express-validator';
 import Product from '../models/Product.js';
+import AuditLog from '../models/AuditLog.js';
+import InventoryLog from '../models/InventoryLog.js';
 import { authenticateAccessToken, requireRoles } from '../middleware/auth.js';
 import { validateRequest } from '../middleware/validate.js';
 
@@ -59,6 +61,21 @@ router.post(
       };
       const product = new Product(payload);
       await product.save();
+      await Promise.all([
+        AuditLog.create({
+          userId: req.user.sub,
+          userName: req.user.name || req.user.username,
+          action: 'PRODUCT_ADD',
+          details: `Added product: ${product.name}`,
+        }),
+        InventoryLog.create({
+          productId: product._id,
+          userId: req.user.sub,
+          action: 'STOCK_ADD',
+          quantity: Number(product.quantity || 0),
+          reason: 'Initial stock entry',
+        }),
+      ]);
       res.status(201).json({ product });
     } catch (error) {
       next(error);
@@ -74,6 +91,9 @@ router.patch(
   validateRequest,
   async (req, res, next) => {
     try {
+      const current = await Product.findById(req.params.id);
+      if (!current) return res.status(404).json({ error: 'Product not found' });
+
       const updates = {
         ...req.body,
         quantity: req.body.quantity !== undefined ? Number(req.body.quantity) : undefined,
@@ -82,8 +102,25 @@ router.patch(
         minStock: req.body.minStock !== undefined ? Number(req.body.minStock) : undefined,
       };
       const cleaned = Object.fromEntries(Object.entries(updates).filter(([, value]) => value !== undefined));
-      const product = await Product.findByIdAndUpdate(req.params.id, cleaned, { new: true });
-      if (!product) return res.status(404).json({ error: 'Product not found' });
+      const previousQuantity = Number(current.quantity || 0);
+      current.set(cleaned);
+      const product = await current.save();
+      const quantityChange = Number(product.quantity || 0) - previousQuantity;
+      await AuditLog.create({
+        userId: req.user.sub,
+        userName: req.user.name || req.user.username,
+        action: 'PRODUCT_EDIT',
+        details: `Edited product: ${product.name}`,
+      });
+      if (quantityChange !== 0) {
+        await InventoryLog.create({
+          productId: product._id,
+          userId: req.user.sub,
+          action: quantityChange > 0 ? 'STOCK_ADD' : 'STOCK_REMOVE',
+          quantity: quantityChange,
+          reason: 'Product stock edit',
+        });
+      }
       res.json({ product });
     } catch (error) {
       next(error);
@@ -97,6 +134,12 @@ router.delete('/:id', authenticateAccessToken, requireRoles(['admin']), [param('
     if (!product) return res.status(404).json({ error: 'Product not found' });
     product.active = false;
     await product.save();
+    await AuditLog.create({
+      userId: req.user.sub,
+      userName: req.user.name || req.user.username,
+      action: 'PRODUCT_DELETE',
+      details: `Deactivated product: ${product.name}`,
+    });
     res.json({ ok: true });
   } catch (error) {
     next(error);

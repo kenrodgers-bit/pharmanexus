@@ -147,4 +147,30 @@ router.put(
   }
 );
 
+router.put(
+  '/profile',
+  authenticateAccessToken,
+  [
+    body('avatarUrl')
+      .optional({ values: 'falsy' })
+      .isString()
+      .isLength({ max: 700000 })
+      .withMessage('Profile photo is too large'),
+  ],
+  validateRequest,
+  async (req, res, next) => {
+    try {
+      const user = await User.findById(req.user.sub);
+      if (!user) return res.status(404).json({ error: 'User not found' });
+      if (typeof req.body.avatarUrl !== 'undefined') {
+        user.avatarUrl = req.body.avatarUrl || '';
+      }
+      await user.save();
+      res.json({ user: user.toJSON() });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 export default router;

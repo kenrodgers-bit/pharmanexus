@@ -41,4 +41,14 @@ export const getProfile = async () => {
   return response.data;
 };
 
+export const changePasswordApi = async ({ currentPassword, newPassword }) => {
+  const response = await api.put('/auth/change-password', { currentPassword, newPassword });
+  return response.data;
+};
+
+export const updateProfileApi = async (payload) => {
+  const response = await api.put('/auth/profile', payload);
+  return response.data;
+};
+
 setRefreshHandler(refreshAuth);

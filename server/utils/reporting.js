@@ -25,7 +25,7 @@ export const formatKsh = (amount) => `KSh ${Number(amount || 0).toLocaleString('
 
 export async function buildDailyReport(dateString = getNairobiDateString()) {
   const { start, end } = getNairobiDateRange(dateString);
-  const sales = await Sale.find({ createdAt: { $gte: start, $lte: end } }).lean();
+  const sales = await Sale.find({ timestamp: { $gte: start, $lte: end } }).lean();
   const saleIds = sales.map((sale) => sale._id);
   const saleItems = saleIds.length ? await SaleItem.find({ saleId: { $in: saleIds } }).lean() : [];
 
@@ -84,7 +84,7 @@ export async function buildSummaryReport(range = '7d') {
     from.setDate(now.getDate() - count);
   }
 
-  const sales = await Sale.find({ createdAt: { $gte: from } }).lean();
+  const sales = await Sale.find({ timestamp: { $gte: from } }).lean();
   const totalSales = sales.reduce((sum, item) => sum + Number(item.totalAmount || 0), 0);
   const totalProfit = sales.reduce((sum, item) => sum + Number(item.profit || 0), 0);
   const transactions = sales.length;

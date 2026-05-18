@@ -4,6 +4,7 @@ import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider } from './context/AppContext';
 import { db, seedDatabase } from './db/database';
+import { syncPendingSales } from './services/sync.js';
 import { isExpired, isLowStock } from './utils/helpers';
 
 import LoginPage from './pages/LoginPage';
@@ -59,6 +60,9 @@ function AppContent() {
   useEffect(() => {
     if (user) {
       loadAlertCount();
+      if (navigator.onLine) {
+        syncPendingSales().catch((error) => console.warn('Unable to sync pending sales', error));
+      }
     }
   }, [loadAlertCount, user]);
 

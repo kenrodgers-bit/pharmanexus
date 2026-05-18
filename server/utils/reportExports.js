@@ -46,7 +46,7 @@ export async function buildExportReport({ from, to, period = 'custom' } = {}) {
   const start = from ? new Date(from) : new Date(end);
   if (!from) start.setHours(0, 0, 0, 0);
 
-  const sales = await Sale.find({ createdAt: { $gte: start, $lte: end } }).sort({ createdAt: -1 }).lean();
+  const sales = await Sale.find({ timestamp: { $gte: start, $lte: end } }).sort({ timestamp: -1, createdAt: -1 }).lean();
   const saleIds = sales.map((sale) => sale._id);
   const saleItems = saleIds.length ? await SaleItem.find({ saleId: { $in: saleIds } }).lean() : [];
   const products = await Product.find({ active: true }).lean();
@@ -191,7 +191,7 @@ export async function renderReportPdf(report) {
   report.sales.slice(0, 28).forEach((sale) => {
     if (doc.y > 760) doc.addPage();
     const y = doc.y;
-    doc.font('Helvetica').fontSize(8).fillColor('#0f172a').text(formatDateTime(sale.createdAt), 42, y, { width: 120 });
+    doc.font('Helvetica').fontSize(8).fillColor('#0f172a').text(formatDateTime(sale.timestamp || sale.createdAt), 42, y, { width: 120 });
     doc.text(sale.cashierName || '-', 162, y, { width: 130 });
     doc.text(paymentLabel(sale.paymentMethod), 292, y, { width: 70 });
     doc.text(formatKsh(sale.totalAmount), 362, y, { width: 80, align: 'right' });
@@ -276,7 +276,7 @@ export async function renderReportDocx(report) {
           simpleTable(
             ['Date', 'Cashier', 'Payment', 'Total', 'Receipt'],
             report.sales.slice(0, 60).map((sale) => [
-              formatDateTime(sale.createdAt),
+              formatDateTime(sale.timestamp || sale.createdAt),
               sale.cashierName || '-',
               paymentLabel(sale.paymentMethod),
               formatKsh(sale.totalAmount),
@@ -295,7 +295,7 @@ export function renderReportCsv(report) {
   const rows = [
     ['Date', 'Cashier', 'Amount', 'Profit', 'Payment', 'Receipt'],
     ...report.sales.map((sale) => [
-      formatDateTime(sale.createdAt),
+      formatDateTime(sale.timestamp || sale.createdAt),
       sale.cashierName || '',
       Number(sale.totalAmount || 0),
       Number(sale.profit || 0),

@@ -12,6 +12,7 @@ const saleSchema = new mongoose.Schema(
     synced: { type: Boolean, default: false },
     items: [{ type: mongoose.Schema.Types.ObjectId, ref: 'SaleItem' }],
     clientId: { type: String },
+    timestamp: { type: Date, default: Date.now, index: true },
     status: { type: String, enum: ['completed', 'refunded', 'pending'], default: 'completed' },
   },
   { timestamps: true }

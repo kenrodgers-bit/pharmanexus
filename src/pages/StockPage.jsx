@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { db } from '../db/database';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
+import { createProduct, deleteProduct, getProducts, updateProduct } from '../api/products.js';
 import { formatKsh, formatDate, isExpired, isExpiringSoon, isLowStock, daysUntilExpiry, getCategoryColor } from '../utils/helpers';
 import { Plus, Search, Edit3, Trash2, Package, X, Check } from 'lucide-react';
 
@@ -9,6 +10,9 @@ const UNIT_TYPES = ['tablet', 'capsule', 'bottle', 'syrup', 'sachet', 'tube', 'v
 const CATEGORIES = ['Analgesics', 'Antibiotics', 'Antihistamines', 'Antifungals', 'Anthelmintics', 'Cardiovascular', 'Dermatology', 'Diabetes', 'Gastro', 'IV Fluids', 'NSAIDs', 'Rehydration', 'Vitamins', 'Other'];
 
 const EMPTY = { name: '', category: '', sku: '', buyingPrice: '', sellingPrice: '', quantity: '', unitType: 'tablet', unitsPerStrip: 10, stripsPerBox: 10, expiryDate: '', batchNumber: '', supplier: '', minStock: 10, active: true };
+const isMongoId = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
+const shouldUseLocalFallback = (error) =>
+  !navigator.onLine || !error?.response || error.response.status === 404 || error.response.status >= 500;
 
 export default function StockPage() {
   const { user } = useAuth();
@@ -25,8 +29,17 @@ export default function StockPage() {
   const [sortBy, setSortBy] = useState('name');
 
   const loadProducts = useCallback(async () => {
-    const all = await db.products.toArray();
-    setProducts(all);
+    try {
+      const apiProducts = await getProducts();
+      setProducts(apiProducts);
+      await db.products.clear();
+      if (apiProducts.length) {
+        await db.products.bulkPut(apiProducts.map((product) => ({ ...product, synced: true })));
+      }
+    } catch {
+      const all = await db.products.toArray();
+      setProducts(all);
+    }
   }, []);
 
   useEffect(() => { loadProducts(); }, [loadProducts]);
@@ -54,7 +67,7 @@ export default function StockPage() {
   const openEdit = (p) => { setForm({ ...p }); setEditing(p.id); setShowModal(true); };
 
   const handleSave = async () => {
-    if (!form.name || !form.sellingPrice || !form.quantity) {
+    if (!form.name || form.sellingPrice === '' || form.quantity === '') {
       notify('Fill in required fields: name, price, quantity', 'error'); return;
     }
     setSaving(true);
@@ -71,11 +84,27 @@ export default function StockPage() {
         synced: false,
       };
       if (editing) {
-        await db.products.update(editing, data);
+        try {
+          if (isMongoId(editing)) {
+            const updated = await updateProduct(editing, data);
+            await db.products.put({ ...updated, synced: true });
+          } else {
+            await db.products.update(editing, data);
+          }
+        } catch (error) {
+          if (!shouldUseLocalFallback(error)) throw error;
+          await db.products.update(editing, data);
+        }
         await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PRODUCT_EDIT', details: `Edited product: ${form.name}`, timestamp: new Date().toISOString() });
         notify('Product updated!', 'success');
       } else {
-        await db.products.add({ ...data, createdAt: new Date().toISOString() });
+        try {
+          const created = await createProduct(data);
+          await db.products.put({ ...created, synced: true });
+        } catch (error) {
+          if (!shouldUseLocalFallback(error)) throw error;
+          await db.products.add({ ...data, createdAt: new Date().toISOString() });
+        }
         await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PRODUCT_ADD', details: `Added product: ${form.name}`, timestamp: new Date().toISOString() });
         notify('Product added!', 'success');
       }
@@ -87,11 +116,20 @@ export default function StockPage() {
 
   const handleDelete = async (id) => {
     const p = products.find(x => x.id === id);
-    await db.products.delete(id);
-    await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PRODUCT_DELETE', details: `Deleted product: ${p?.name}`, timestamp: new Date().toISOString() });
-    notify('Product deleted', 'info');
-    setDeleteId(null);
-    loadProducts();
+    try {
+      if (isMongoId(id)) {
+        await deleteProduct(id);
+        await db.products.update(id, { active: false, synced: true, updatedAt: new Date().toISOString() });
+      } else {
+        await db.products.delete(id);
+      }
+      await db.auditLogs.add({ userId: user.id, userName: user.name, action: 'PRODUCT_DELETE', details: `Deleted product: ${p?.name}`, timestamp: new Date().toISOString() });
+      notify('Product deleted', 'info');
+      setDeleteId(null);
+      loadProducts();
+    } catch (error) {
+      notify('Error: ' + (error?.response?.data?.error || error.message), 'error');
+    }
   };
 
   const totalValue = products.reduce((s, p) => s + (p.quantity * p.buyingPrice), 0);

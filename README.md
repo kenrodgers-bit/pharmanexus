@@ -22,6 +22,7 @@ src/services/        Client sync helpers
 server/              Express + MongoDB API and report export generators
 public/              PWA manifest, icons, service worker
 render.yaml          Render deployment blueprint
+MONGODB_SCHEMA.md    MongoDB collections, indexes, and API security notes
 ```
 
 ## Local setup

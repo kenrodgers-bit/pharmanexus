@@ -39,13 +39,13 @@ router.get('/cashier', authenticateAccessToken, async (req, res, next) => {
     const { start, end } = getNairobiDateRange();
     const todayFilter = {
       cashierId: req.user.sub,
-      createdAt: { $gte: start, $lte: end },
+      timestamp: { $gte: start, $lte: end },
       status: 'completed',
     };
 
     const [todaySales, recentSales, lowStockCount] = await Promise.all([
-      Sale.find(todayFilter).sort({ createdAt: -1 }).lean(),
-      Sale.find({ cashierId: req.user.sub }).sort({ createdAt: -1 }).limit(8).lean(),
+      Sale.find(todayFilter).sort({ timestamp: -1, createdAt: -1 }).lean(),
+      Sale.find({ cashierId: req.user.sub }).sort({ timestamp: -1, createdAt: -1 }).limit(8).lean(),
       Product.countDocuments({ active: true, quantity: { $lte: 10 } }),
     ]);
 
